@@ -1,5 +1,5 @@
 {
-  "last_update_id": 73187581,
+  "last_update_id": 73187582,
   "acknowledged": false,
   "stocks": {
     "00712": {
@@ -15,8 +15,8 @@
       "acknowledged_below": true
     },
     "0056": {
-      "acknowledged_above": false,
-      "acknowledged_below": false
+      "acknowledged_above": true,
+      "acknowledged_below": true
     }
   },
   "last_reset_date": "2026-12-02"
