@@ -1,18 +1,18 @@
 {
-  "last_update_id": 73187577,
+  "last_update_id": 73187581,
   "acknowledged": false,
   "stocks": {
     "00712": {
       "acknowledged_above": false,
-      "acknowledged_below": false
+      "acknowledged_below": true
     },
     "00878": {
-      "acknowledged_above": false,
-      "acknowledged_below": false
+      "acknowledged_above": true,
+      "acknowledged_below": true
     },
     "00919": {
-      "acknowledged_above": false,
-      "acknowledged_below": false
+      "acknowledged_above": true,
+      "acknowledged_below": true
     },
     "0056": {
       "acknowledged_above": false,
