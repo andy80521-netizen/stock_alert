@@ -24,7 +24,7 @@ jobs:
           python-version: "3.11"
 
       - name: 安裝套件
-        run: pip install yfinance pandas numpy
+        run: pip install --retries 5 --timeout 30 yfinance pandas numpy
 
       - name: 執行股價檢查
         env:
@@ -40,8 +40,13 @@ jobs:
           if [ -n "$(git status --porcelain state.json)" ]; then
             git add state.json
             git commit -m "更新通知狀態"
-            git pull --rebase origin main
-            git push
+            # push 偶爾會因網路或剛好有別的 commit 而失敗，最多試 3 次
+            for i in 1 2 3; do
+              git pull --rebase origin main && git push && break
+              echo "push 失敗，第 $i 次，5 秒後重試…"
+              sleep 5
+              if [ "$i" = "3" ]; then exit 1; fi
+            done
           else
             echo "狀態無變化，不需要 commit。"
           fi

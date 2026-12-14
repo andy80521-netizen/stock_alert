@@ -19,6 +19,7 @@ import re
 import sys
 import csv
 import io
+import time
 import urllib.request
 import numpy as np
 from datetime import datetime, timezone, timedelta
@@ -41,8 +42,28 @@ def get_env(name, default=None, required=True):
     return val
 
 
-def send_telegram(bot_token: str, chat_id: str, text: str):
+def urlopen_with_retry(req, timeout=10, tries=3, wait=3):
+    """
+    連線偶爾會逾時或被對方暫時拒絕（例如 Telegram 回 5xx），
+    這裡最多試 tries 次、每次間隔 wait 秒，全部失敗才把錯誤丟出去。
+    """
+    last_err = None
+    for attempt in range(1, tries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except Exception as e:
+            last_err = e
+            print(f"連線失敗（第 {attempt}/{tries} 次）：{e}")
+            if attempt < tries:
+                time.sleep(wait)
+    raise last_err
+
+
+def send_telegram(bot_token: str, chat_id: str, text: str) -> bool:
+    """送出 Telegram 訊息；重試後仍失敗只記錄錯誤、回傳 False，不讓整個程式中止。"""
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    ok = True
     # Telegram 單則訊息長度限制約 4096 字元，過長就切段送出
     for i in range(0, len(text), 3900):
         chunk = text[i:i + 3900]
@@ -50,15 +71,18 @@ def send_telegram(bot_token: str, chat_id: str, text: str):
         req = urllib.request.Request(
             url, data=payload, headers={"Content-Type": "application/json"}
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            resp.read()
+        try:
+            urlopen_with_retry(req, timeout=10)
+        except Exception as e:
+            print(f"Telegram 訊息送出失敗：{e}")
+            ok = False
+    return ok
 
 
 def fetch_telegram_updates(bot_token: str, offset: int):
     url = f"https://api.telegram.org/bot{bot_token}/getUpdates?offset={offset + 1}&timeout=0"
     req = urllib.request.Request(url)
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    data = json.loads(urlopen_with_retry(req, timeout=10).decode("utf-8"))
     return data.get("result", [])
 
 
@@ -116,8 +140,7 @@ def fetch_realtime_price(stock_code: str, market: str):
             "Referer": "https://mis.twse.com.tw/stock/index.jsp",
         },
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    data = json.loads(urlopen_with_retry(req, timeout=10).decode("utf-8"))
     arr = data.get("msgArray")
     if not arr:
         raise RuntimeError(f"查無股票資料：{data}")
@@ -163,16 +186,16 @@ def run_price_alerts(bot_token, chat_id, csv_url, state):
             st["acknowledged_below"] = False
 
         if hit_above and not st["acknowledged_above"]:
-            send_telegram(bot_token, chat_id,
+            if send_telegram(bot_token, chat_id,
                 f"📈 {name}({code}) 已漲到 {price} 元\n目標價（漲）：{target_above}\n\n"
-                f"回覆「{code} 謝謝」即可停止此提醒")
-            print(f"{code}：已發送漲到通知。")
+                f"回覆「{code} 謝謝」即可停止此提醒"):
+                print(f"{code}：已發送漲到通知。")
 
         if hit_below and not st["acknowledged_below"]:
-            send_telegram(bot_token, chat_id,
+            if send_telegram(bot_token, chat_id,
                 f"📉 {name}({code}) 已跌到 {price} 元\n目標價（跌）：{target_below}\n\n"
-                f"回覆「{code} 謝謝」即可停止此提醒")
-            print(f"{code}：已發送跌到通知。")
+                f"回覆「{code} 謝謝」即可停止此提醒"):
+                print(f"{code}：已發送跌到通知。")
 
 
 def is_ack_message(text: str, stock_code: str) -> bool:
@@ -467,7 +490,12 @@ def main():
     state.setdefault("stocks", {})
     reset_daily_acknowledgements(state)
 
-    updates = fetch_telegram_updates(bot_token, state.get("last_update_id", 0))
+    # 讀取 Telegram 新訊息：重試後仍失敗就略過這一輪（未讀訊息會留到下次執行再讀），不讓整個程式中止
+    try:
+        updates = fetch_telegram_updates(bot_token, state.get("last_update_id", 0))
+    except Exception as e:
+        print(f"讀取 Telegram 訊息失敗，本輪略過指令處理：{e}")
+        updates = []
     analyze_requests = []
 
     for update in updates:
